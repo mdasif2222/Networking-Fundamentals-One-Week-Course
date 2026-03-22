@@ -1,0 +1,247 @@
+
+---
+
+## Day 1: OSI Model - Python Network Scanner
+
+```python
+# day1_osi_model/network_scanner.py
+"""
+Network Scanner - Demonstrates OSI Layer 2 & 3 concepts
+Scans local network for active devices using ARP (Layer 2) and ICMP (Layer 3)
+"""
+
+import socket
+import subprocess
+import sys
+import platform
+from datetime import datetime
+import ipaddress
+import threading
+import queue
+
+class NetworkScanner:
+    """Network scanner demonstrating OSI Layer 2 and 3 concepts"""
+    
+    def __init__(self):
+        self.active_hosts = []
+        self.lock = threading.Lock()
+        
+    def get_network_info(self):
+        """Get network information (Layer 3 - IP configuration)"""
+        system = platform.system()
+        
+        try:
+            if system == "Windows":
+                # Get IP configuration on Windows
+                result = subprocess.run(['ipconfig'], capture_output=True, text=True)
+                print("=== Network Configuration (Layer 3) ===")
+                print("Running ipconfig...\n")
+                
+                # Parse and display IPv4 addresses
+                lines = result.stdout.split('\n')
+                for i, line in enumerate(lines):
+                    if 'IPv4 Address' in line or 'IPv4' in line:
+                        print(f"  {line.strip()}")
+                    elif 'Subnet Mask' in line:
+                        print(f"  {line.strip()}")
+                    elif 'Default Gateway' in line:
+                        print(f"  {line.strip()}\n")
+                        
+            else:  # Linux/Mac
+                result = subprocess.run(['ifconfig'], capture_output=True, text=True)
+                print("=== Network Configuration (Layer 3) ===")
+                print("Running ifconfig...\n")
+                
+                # Parse and display inet addresses
+                lines = result.stdout.split('\n')
+                for line in lines:
+                    if 'inet ' in line and '127.0.0.1' not in line:
+                        print(f"  {line.strip()}")
+                        
+        except Exception as e:
+            print(f"Error getting network info: {e}")
+            
+    def get_mac_address(self, ip):
+        """Get MAC address using ARP (Layer 2)"""
+        system = platform.system()
+        
+        try:
+            if system == "Windows":
+                result = subprocess.run(['arp', '-a', ip], capture_output=True, text=True)
+                lines = result.stdout.split('\n')
+                for line in lines:
+                    if ip in line:
+                        # Parse MAC address from ARP table
+                        parts = line.split()
+                        if len(parts) >= 2:
+                            return parts[1]
+            else:
+                result = subprocess.run(['arp', '-n', ip], capture_output=True, text=True)
+                lines = result.stdout.split('\n')
+                for line in lines:
+                    if ip in line and '(' not in line:
+                        parts = line.split()
+                        if len(parts) >= 3:
+                            return parts[2]
+        except:
+            pass
+        return "Unknown"
+    
+    def ping_host(self, ip):
+        """Ping a host to check if it's alive (Layer 3 - ICMP)"""
+        system = platform.system()
+        
+        # Ping command parameters
+        if system == "Windows":
+            param = '-n'
+            timeout_param = '-w'
+            timeout = 1000  # milliseconds
+        else:
+            param = '-c'
+            timeout_param = '-W'
+            timeout = 1  # seconds
+            
+        try:
+            # Execute ping command
+            result = subprocess.run(
+                ['ping', param, '1', timeout_param, str(timeout), ip],
+                capture_output=True,
+                text=True,
+                timeout=2
+            )
+            
+            # Check if ping was successful
+            if result.returncode == 0:
+                return True
+        except:
+            pass
+        
+        return False
+    
+    def scan_network(self, network_cidr):
+        """Scan network for active hosts"""
+        print(f"\n=== Scanning Network: {network_cidr} ===")
+        print("Using ICMP ping (Layer 3) to discover hosts...")
+        
+        # Parse network
+        network = ipaddress.ip_network(network_cidr, strict=False)
+        
+        # Create thread pool
+        threads = []
+        results_queue = queue.Queue()
+        
+        def scan_host(ip):
+            if self.ping_host(str(ip)):
+                mac = self.get_mac_address(str(ip))
+                results_queue.put((str(ip), mac))
+        
+        # Create threads for each host (skip network and broadcast)
+        print(f"Scanning {network.num_addresses - 2} hosts...")
+        
+        for ip in network.hosts():
+            thread = threading.Thread(target=scan_host, args=(ip,))
+            thread.start()
+            threads.append(thread)
+            
+            # Limit concurrent threads
+            if len(threads) >= 50:
+                for t in threads:
+                    t.join()
+                threads = []
+        
+        # Wait for remaining threads
+        for t in threads:
+            t.join()
+        
+        # Collect results
+        active_hosts = []
+        while not results_queue.empty():
+            active_hosts.append(results_queue.get())
+        
+        # Display results
+        print(f"\n=== Scan Results ===")
+        print(f"Found {len(active_hosts)} active host(s):")
+        print(f"{'IP Address':<20} {'MAC Address':<20} {'Layer':<10}")
+        print("-" * 50)
+        
+        for ip, mac in sorted(active_hosts):
+            print(f"{ip:<20} {mac:<20} {'Layer 2 & 3':<10}")
+        
+        return active_hosts
+    
+    def osi_layer_demo(self):
+        """Demonstrate OSI layer concepts"""
+        print("\n" + "="*60)
+        print("OSI MODEL DEMONSTRATION")
+        print("="*60)
+        
+        print("\n📡 OSI 7 Layers in this network scan:")
+        print("  7. Application: User input and output")
+        print("  6. Presentation: Data formatting")
+        print("  5. Session: Managing the scanning session")
+        print("  4. Transport: TCP/UDP segments")
+        print("  3. Network: IP packets (ICMP ping)")
+        print("  2. Data Link: Ethernet frames (ARP for MAC)")
+        print("  1. Physical: Network cables, WiFi signals")
+        
+        print("\n🔍 Encapsulation Process:")
+        print("  Data -> Segment -> Packet -> Frame -> Bits")
+        print("  (Layer 7)  (Layer 4)  (Layer 3)  (Layer 2)  (Layer 1)")
+        
+        print("\n🛠️  Protocols Used:")
+        print("  • ICMP (Internet Control Message Protocol) - Layer 3")
+        print("  • ARP (Address Resolution Protocol) - Layer 2")
+        print("  • IP (Internet Protocol) - Layer 3")
+
+def main():
+    """Main function to run the network scanner"""
+    print("🌐 Network Scanner - OSI Model Demonstration")
+    print("="*50)
+    print(f"Start Time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    
+    scanner = NetworkScanner()
+    
+    # Display OSI layer information
+    scanner.osi_layer_demo()
+    
+    # Get network information
+    scanner.get_network_info()
+    
+    # Get network CIDR from user
+    print("\n" + "="*50)
+    print("Network Scan Configuration")
+    print("="*50)
+    print("Enter your network in CIDR notation (e.g., 192.168.1.0/24)")
+    print("Common networks:")
+    print("  • 192.168.1.0/24 - Most home networks")
+    print("  • 10.0.0.0/24 - Some corporate networks")
+    print("  • 172.16.0.0/12 - Other private networks")
+    
+    network_cidr = input("\nNetwork CIDR: ").strip()
+    
+    if not network_cidr:
+        # Try to detect network automatically
+        try:
+            # Get host IP and assume /24 network
+            hostname = socket.gethostname()
+            ip = socket.gethostbyname(hostname)
+            if ip.startswith('192.168.') or ip.startswith('10.'):
+                network_cidr = '.'.join(ip.split('.')[:-1]) + '.0/24'
+                print(f"Auto-detected network: {network_cidr}")
+        except:
+            network_cidr = '192.168.1.0/24'
+            print(f"Using default network: {network_cidr}")
+    
+    # Perform scan
+    try:
+        active_hosts = scanner.scan_network(network_cidr)
+        
+        print(f"\n✅ Scan completed at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        
+    except Exception as e:
+        print(f"❌ Error during scan: {e}")
+        print("Make sure you have proper network permissions")
+        sys.exit(1)
+
+if __name__ == "__main__":
+    main()
